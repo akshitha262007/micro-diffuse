@@ -1,3 +1,4 @@
+import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 
@@ -833,13 +834,14 @@ export default function App() {
                     onChange={(e) => setBoothUrl(e.target.value)}
                 />
               </div>
-              <svg viewBox={`0 0 ${qr.length} ${qr.length}`} className="qr-svg">
-                {qr.map((row, r) =>
-                    row.map((c, col) =>
-                        c ? <rect key={`${r}-${col}`} x={col} y={r} width={1} height={1} fill="#0f172a" /> : null
-                    )
-                )}
-              </svg>
+              <QRCodeSVG
+                  value={boothUrl}
+                  size={112}
+                  bgColor="#ffffff"
+                  fgColor="#0f172a"
+                  level="M"
+                  className="qr-svg"
+              />
             </section>
         )}
 
