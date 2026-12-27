@@ -1,5 +1,4 @@
-import { QRCodeSVG } from 'qrcode.react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './App.css';
 
 type Phase = 'idle' | 'playing' | 'won' | 'lost';
@@ -110,34 +109,6 @@ const MODES: Record<
 
 const ORDER: Mechanic[] = ['ring', 'ricochet', 'shield', 'purge'];
 
-function buildQrMatrix(input: string, size = 21): boolean[][] {
-  let hash = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const grid: boolean[][] = Array.from({ length: size }, () => Array(size).fill(false));
-  const finder = (r0: number, c0: number) => {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const edge = r === 0 || r === 6 || c === 0 || c === 6;
-        const dot = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        grid[r0 + r][c0 + c] = edge || dot;
-      }
-    }
-  };
-  finder(0, 0);
-  finder(0, size - 7);
-  finder(size - 7, 0);
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      if ((r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8)) continue;
-      grid[r][c] = ((hash ^ (r * 73856093) ^ (c * 19349663)) >>> 0) % 3 === 0;
-    }
-  }
-  return grid;
-}
-
 function computeBankPath(
     cx: number,
     cy: number,
@@ -149,14 +120,10 @@ function computeBankPath(
   const wallX = cx + dirX * arenaR;
   const wallY = cy + dirY * arenaR;
 
-  // Reflect direction across radial normal at wall impact
-  const nx = dirX;
-  const ny = dirY;
-  const dot = dirX * nx + dirY * ny;
-  const refX = dirX - 2 * dot * nx;
-  const refY = dirY - 2 * dot * ny;
+  const dot = dirX * dirX + dirY * dirY;
+  const refX = dirX - 2 * dot * dirX;
+  const refY = dirY - 2 * dot * dirY;
 
-  // Slight angular bank offset for dramatic cross-arena shot
   const bankAngle = Math.atan2(refY, refX) + 0.55;
   const endX = cx + Math.cos(bankAngle) * (arenaR * 0.92);
   const endY = cy + Math.sin(bankAngle) * (arenaR * 0.92);
@@ -197,6 +164,7 @@ export default function App() {
   const [timeLeft, setTimeLeft] = useState(MODES.booth.duration);
   const [callsign, setCallsign] = useState('PLAYER-1');
   const [showQr, setShowQr] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [boothUrl, setBoothUrl] = useState(() => window.location.href);
   const [banner, setBanner] = useState('SNAP ON GREEN');
   const [loseReason, setLoseReason] = useState('Time expired.');
@@ -475,7 +443,9 @@ export default function App() {
     } else if (s.mechanic === 'ricochet') {
       fireRicochet(cx, cy);
     } else if (s.mechanic === 'purge' && canvasX !== undefined && canvasY !== undefined) {
-      const idx = s.vents.findIndex((v) => Math.hypot(v.x - canvasX, v.y - canvasY) <= v.radius + 14);
+      const idx = s.vents.findIndex(
+          (v) => Math.hypot(v.x - canvasX, v.y - canvasY) <= v.radius + 14
+      );
       if (idx >= 0) {
         const vent = s.vents[idx];
         s.vents.splice(idx, 1);
@@ -483,7 +453,12 @@ export default function App() {
           s.purgedCount += 1;
           s.score += 160 * s.combo;
           burst(vent.x, vent.y, '#ff6b00', 16);
-          addPopup(vent.x, vent.y - 16, `VENTED ${s.purgedCount}/${MODES[s.mode].purgeTarget}`, '#ff6b00');
+          addPopup(
+              vent.x,
+              vent.y - 16,
+              `VENTED ${s.purgedCount}/${MODES[s.mode].purgeTarget}`,
+              '#ff6b00'
+          );
           setScore(s.score);
           if (s.purgedCount >= MODES[s.mode].purgeTarget) {
             waveCleared(cx, cy);
@@ -736,7 +711,6 @@ export default function App() {
         }
       }
 
-      // Core
       ctx.beginPath();
       ctx.arc(cx, cy, 32, 0, Math.PI * 2);
       ctx.fillStyle = '#0f172a';
@@ -793,7 +767,16 @@ export default function App() {
     return { x, y };
   };
 
-  const qr = useMemo(() => buildQrMatrix(boothUrl), [boothUrl]);
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard?.writeText(boothUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   const pct = Math.max(0, Math.min(100, (timeLeft / cfg.duration) * 100));
 
   return (
@@ -810,7 +793,7 @@ export default function App() {
                 </button>
             )}
             <button className="btn-ghost" onClick={() => setShowQr((v) => !v)}>
-              {showQr ? 'HIDE QR' : 'QR PASS'}
+              {showQr ? 'HIDE LINK' : 'SHARE LINK'}
             </button>
             <div className="timer-box">
               <span className="label">TIMER</span>
@@ -825,23 +808,20 @@ export default function App() {
 
         {showQr && (
             <section className="panel qr-card">
-              <div>
-                <h3>BOOTH QR PASS</h3>
-                <p className="sub">Paste your live deploy URL so anyone can scan and play.</p>
-                <input
-                    className="url-input"
-                    value={boothUrl}
-                    onChange={(e) => setBoothUrl(e.target.value)}
-                />
+              <div style={{ width: '100%' }}>
+                <h3>SHARE BOOTH LINK</h3>
+                <p className="sub">Copy the live game URL to share with players or judges.</p>
+                <div className="hero-cta-row">
+                  <input
+                      className="url-input"
+                      value={boothUrl}
+                      onChange={(e) => setBoothUrl(e.target.value)}
+                  />
+                  <button type="button" className="btn-primary" onClick={handleCopyLink}>
+                    {copied ? 'COPIED!' : 'COPY LINK'}
+                  </button>
+                </div>
               </div>
-              <QRCodeSVG
-                  value={boothUrl}
-                  size={112}
-                  bgColor="#ffffff"
-                  fgColor="#0f172a"
-                  level="M"
-                  className="qr-svg"
-              />
             </section>
         )}
 
